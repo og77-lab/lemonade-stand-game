@@ -1728,8 +1728,14 @@ const {NB,prepareStand,trickCost,couponPairs,fundOffer}=LemonEngine;
 /* ───────── Neighborhood (multiplayer): one real day per game day, with friends on the same street ───────── */
 const HOOD_ERR={'not signed in':'צריך להתחבר שוב','bad nickname':'כינוי של 2–16 תווים','no such neighborhood':'אין שכונה עם הקוד הזה','already started':'השכונה כבר התחילה, אי אפשר להצטרף',
  'neighborhood full':'השכונה מלאה','not the owner':'רק מי שפתח את השכונה יכול לעשות את זה','season over':'העונה הזו כבר הסתיימה','locked':'הזמן להחלטות נגמר','already bought':'כבר קנית תחזית הערב','not enough cash':'אין מספיק כסף בקופה','not ready':'השוק עוד לא מוכן, נסה בעוד רגע',
- 'too many neighborhoods':'יותר מדי שכונות היום','bad start date':'תאריך התחלה לא תקין','off':'החיבור לשרת כבוי כרגע','not a member':'לא נמצאים בשכונה הזאת'};
-const hoodErr=e=>{const m=String(e&&e.message||e);if(/Could not find the function|does not exist/i.test(m))return 'מצב שכונה עוד לא הופעל בשרת';return HOOD_ERR[m]||'אין חיבור לשרת, נסה שוב';};
+ 'too many neighborhoods':'יותר מדי שכונות היום','bad start date':'תאריך התחלה לא תקין','off':'החיבור לשרת כבוי כרגע','not a member':'לא נמצאים בשכונה הזאת',
+ 'bad decision':'ההחלטות לא נשמרו, נסה שוב','bad level':'סוג התחזית לא מוכר','bad target':'אי אפשר לבחור את הדוכן הזה','season not over':'העונה עוד לא הסתיימה',
+ 'no such player':'השחקן כבר לא ברחוב','not yourself':'אי אפשר להסיר את עצמך','bad break':'ההפסקה בין העונות צריכה להיות עד 7 ימים'};
+// "no connection" only when the request never reached the server; any other failure says what the server answered
+const HOOD_NET='אין חיבור לשרת, נסה שוב';
+const hoodErr=e=>{const m=String(e&&e.message||e);if(/Could not find the function|does not exist/i.test(m))return 'מצב שכונה עוד לא הופעל בשרת';if(HOOD_ERR[m])return HOOD_ERR[m];
+ if(m==='net'||/failed to fetch|networkerror|load failed|network connection/i.test(m)||(typeof navigator!=='undefined'&&navigator.onLine===false))return HOOD_NET;
+ return 'משהו השתבש בשרת, נסה שוב ('+m.slice(0,80)+')';};
 // a saved sign-in the server no longer accepts is dropped, and the call is tried once more with a fresh one
 const hoodRpc=async(fn,body,again)=>{const nick=(sbLoad()||{}).nick||'שחקן',s=await sbSession(nick);
  try{return await sbRpc(fn,body,s.tok);}catch(e){if(again||!/JWT|jwt|token/.test(e.message))throw e;try{localStorage.removeItem('lm-sb');}catch(_){}await sbSession(nick);return hoodRpc(fn,body,true);}};
@@ -2189,7 +2195,7 @@ function Game(){
   HOOD_CUPS={};((seasons&&seasons.past)||[]).forEach(p=>{const w=(p.board||[])[0];if(w)HOOD_CUPS[w.id]=(HOOD_CUPS[w.id]||0)+1;});st.seasons=seasons;HOOD_G={...Object.fromEntries(st.members.filter(m=>m.bot&&/^(נועה|סבתא)/.test(m.nick)).map(m=>[m.id,'f'])),...said};
   // the server runs the days every few minutes; a player who arrives first nudges it
   if((st.today&&!(st.opened||{})[st.today]&&st.hood.last_day<st.today)||(st.deciding&&!st.market))hoodTick(id);
-  setHood(h=>({...(h||{}),id,st,features,recs,skew:Date.parse(st.now+'Z')-Date.now()}));return st;};
+  setHood(h=>({...(h||{}),id,st,features,recs,skew:Date.parse(st.now+'Z')-Date.now()}));setHoodMsg(m=>m===HOOD_NET?null:m);return st;};
  const openHood=id=>{if(cfg.gender)hoodRpc('lm_hood_set_gender',{p_hood:id,p_gender:cfg.gender}).catch(()=>{});setHood({id,st:null,skew:0});hoodKey.current='';setHoodMsg(null);setPhase('hoodwait');hoodLoad(id).catch(e=>setHoodMsg(hoodErr(e)));};
  // leaving a neighborhood: nothing of it may carry into a regular game
  // the leagues still running, for the home screen. Only for someone who already has a neighborhood account
@@ -2280,12 +2286,14 @@ function Game(){
  const hoodSave=async()=>{try{const dec=hoodDec();await hoodRpc('lm_save_decision',{p_hood:hood.id,p_day:hst.deciding,p_dec:dec});try{localStorage.setItem('lm-hood-dec-'+hood.id+'-'+hst.deciding,JSON.stringify(dec));}catch(_){}hoodSnap.current=hoodCur;setHoodMsg(null);sfx('coin');hoodLoad().catch(()=>{});}
   catch(e){setHoodMsg(hoodErr(e));}};
  // the intel report on the last day: bought in the evening, kept for the season
- const hoodRec=async(e,id)=>{if(free<REC_C)return;try{await hoodRpc('lm_buy_record',{p_hood:hood.id,p_day:hst.deciding,p_target:id});pay(REC_C,'intel');flyCoin(e,'−₪'+REC_C);setHood(h=>({...h,recs:{...(h.recs||{}),[id]:hst.deciding}}));hoodLoad().catch(()=>{});}
+ const hoodRec=async(e,id)=>{if(free<REC_C)return;try{await hoodRpc('lm_buy_record',{p_hood:hood.id,p_day:hst.deciding,p_target:id});setHoodMsg(null);pay(REC_C,'intel');flyCoin(e,'−₪'+REC_C);setHood(h=>({...h,recs:{...(h.recs||{}),[id]:hst.deciding}}));hoodLoad().catch(()=>{});}
   catch(err){setHoodMsg(hoodErr(err));}};
- const hoodSpy=async e=>{if(free<SPY_C)return;try{const data=await hoodRpc('lm_buy_rivals',{p_hood:hood.id,p_day:hst.deciding});pay(SPY_C,'intel');flyCoin(e,'−₪'+SPY_C);setHoodSpied(s=>({...s,[hst.deciding-1]:data}));hoodLoad().catch(()=>{});}
+ const hoodSpy=async e=>{if(free<SPY_C)return;try{const data=await hoodRpc('lm_buy_rivals',{p_hood:hood.id,p_day:hst.deciding});setHoodMsg(null);pay(SPY_C,'intel');flyCoin(e,'−₪'+SPY_C);setHoodSpied(s=>({...s,[hst.deciding-1]:data}));hoodLoad().catch(()=>{});}
   catch(err){setHoodMsg(hoodErr(err));}};
- const hoodForecast=async(e,f)=>{if(fcast||free<f.c)return;try{const fc=await hoodRpc('lm_buy_forecast',{p_hood:hood.id,p_day:hst.deciding,p_lv:f.lv});pay(f.c,'intel');flyCoin(e,'−₪'+f.c);setFcast(fc);hoodLoad().catch(()=>{});}
-  catch(err){setHoodMsg(hoodErr(err));}};
+ const hoodForecast=async(e,f)=>{if(fcast||free<f.c)return;try{const fc=await hoodRpc('lm_buy_forecast',{p_hood:hood.id,p_day:hst.deciding,p_lv:f.lv});setHoodMsg(null);pay(f.c,'intel');flyCoin(e,'−₪'+f.c);setFcast(fc);hoodLoad().catch(()=>{});}
+  catch(err){setHoodMsg(hoodErr(err));
+   // the purchase may have gone through and only the answer was lost: then the server already holds the forecast and took the money
+   hoodLoad().then(st=>{const got=st&&st.me&&st.me.forecast;if(got&&got.data){const c=(FORECAST[(got.lv||f.lv)-1]||f).c;pay(c,'intel');setFcast(got.data);setHoodMsg(null);}}).catch(()=>{});}};
  // the live street: the day's moments every 15 seconds; my customers walk into the street scene, the rest become headlines
  useEffect(()=>{if(!hood||phase!=='sim'||!hst||!hst.today)return;let alive=true;const names=hoodNames(hst),me=hst.me.id;
   const pull=async()=>{try{const ev=await hoodRpc('lm_feed',{p_hood:hood.id,p_day:hst.today,p_after:hoodAfter.current});if(!alive||!ev.length)return;hoodAfter.current=ev[ev.length-1].m;
@@ -2316,7 +2324,7 @@ function Game(){
     <button className="btn sm" style={{marginTop:8}} onClick={()=>{const t=`בואו לשכונה "${H.name}" בלימונדה בע״מ! הקוד: ${H.code}\n${location.href.split('#')[0]}`;if(navigator.share)navigator.share({text:t}).catch(()=>{});else if(navigator.clipboard)navigator.clipboard.writeText(t);}}>📤 לשתף את הקוד</button></div>}
   {!cfg.remEve&&!cfg.remMorn&&<button className="btn ghost sm" style={{marginTop:10}} onClick={()=>{setSetPage('main');setSetOpen(true);}}>⏰ כדי לא לשכוח להחליט: להפעיל תזכורות</button>}
   <div className="cl-h" style={{marginTop:10}}>מי כבר מוכן למחר</div>
-  {hst.members.map(m=><div key={m.id} className={"hd-mem"+(m.me?' mine':'')}><span>{m.em}</span><b>{m.nick}{m.me?` (${g('אתה','את')})`:''}</b><small>{m.bot?'🤖 בוט':m.ready?'💡 הדוכן מוכן':gd(m.id,'🌑 עוד לא החליט','🌑 עוד לא החליטה')}</small>{H.owner&&!m.me&&!m.bot&&<button className="chip" onClick={()=>setConfirm({t:`להסיר את ${m.nick}?`,s:'הדוכן יישאר ברחוב וימשיך כבוט. אפשר לחזור רק עם הקוד, ומתחילים מאפס.',yes:'כן, להסיר',no:'לא',onYes:()=>hoodRpc('lm_hood_kick',{p_hood:hood.id,p_member:m.id}).then(()=>hoodLoad()).catch(e=>setHoodMsg(hoodErr(e))),onNo:()=>{}})}>להסיר</button>}</div>)}
+  {hst.members.map(m=><div key={m.id} className={"hd-mem"+(m.me?' mine':'')}><span>{m.em}</span><b>{m.nick}{m.me?` (${g('אתה','את')})`:''}</b><small>{m.bot?'🤖 בוט':m.ready?'💡 הדוכן מוכן':gd(m.id,'🌑 עוד לא החליט','🌑 עוד לא החליטה')}</small>{H.owner&&!m.me&&!m.bot&&<button className="chip" onClick={()=>setConfirm({t:`להסיר את ${m.nick}?`,s:'הדוכן יישאר ברחוב וימשיך כבוט. אפשר לחזור רק עם הקוד, ומתחילים מאפס.',yes:'כן, להסיר',no:'לא',onYes:()=>hoodRpc('lm_hood_kick',{p_hood:hood.id,p_member:m.id}).then(()=>{setHoodMsg(null);return hoodLoad();}).catch(e=>setHoodMsg(hoodErr(e))),onNo:()=>{}})}>להסיר</button>}</div>)}
  </section>;};
  // the end of the season: title and stars by place, the podium rising, the season in numbers, and who won each day
  const HoodOver=()=>{const {rows}=hoodBoard(),n=rows.length,place=rows.findIndex(r=>r.id===hst.me.id)+1,S=hst.me.state,tot=S.tot-S.loan,names=hoodNames(hst);
@@ -2334,8 +2342,8 @@ function Game(){
   const top=(f,lab,ic,fmtV)=>{const b=rows.slice().sort((x,y)=>f(y)-f(x))[0];return b&&f(b)>0?{ic,lab,id:b.id,v:fmtV(f(b))}:null;};
   const awards=[top(r=>cupsOf[r.id]||0,'הכי הרבה כוסות','🥤',v=>v+' כוסות'),top(r=>r.rep||0,'המוניטין הגבוה ביותר','⭐',v=>'⭐ '+v),
    (()=>{const up=rows.map(r=>({id:r.id,v:first.indexOf(r.id)<0?0:first.indexOf(r.id)-fin.indexOf(r.id)})).sort((a,b)=>b.v-a.v)[0];return up&&up.v>=2?{ic:'🚀',lab:'ההפתעה של העונה',id:up.id,v:'עלה '+up.v+' מקומות'}:null;})()].filter(Boolean);
-  const next=async(rest,len)=>{try{await hoodRpc('lm_hood_next',{p_hood:hst.hood.id,p_rest:rest,p_days:len||null});const st=await hoodLoad();hoodSync(st,true);}catch(e){setHoodMsg(hoodErr(e));}};
-  const close=async()=>{try{await hoodRpc('lm_hood_close',{p_hood:hst.hood.id});const st=await hoodLoad();hoodSync(st,true);}catch(e){setHoodMsg(hoodErr(e));}};
+  const next=async(rest,len)=>{try{await hoodRpc('lm_hood_next',{p_hood:hst.hood.id,p_rest:rest,p_days:len||null});setHoodMsg(null);const st=await hoodLoad();hoodSync(st,true);}catch(e){setHoodMsg(hoodErr(e));}};
+  const close=async()=>{try{await hoodRpc('lm_hood_close',{p_hood:hst.hood.id});setHoodMsg(null);const st=await hoodLoad();hoodSync(st,true);}catch(e){setHoodMsg(hoodErr(e));}};
   return <div className="report fin">
    {!closed&&<div className="fin-drum" aria-hidden="true"><span>🥁</span><b>ומי ניצח בעונה?</b></div>}
    <div className="rp-hero fin-hero">
